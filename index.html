@@ -182,6 +182,9 @@ button:disabled{opacity:.5;cursor:not-allowed}
 .summary-grid{
   display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;
 }
+.summary-grid-2{
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;
+}
 .summary-card{
   padding:14px;border-radius:11px;background:#f7f7f3;
   min-width:0;overflow-wrap:anywhere;
@@ -519,6 +522,19 @@ th{background:#fafaf8;color:var(--muted);font-size:12px}
     page-break-inside: avoid;
     width: 100% !important;
   }
+
+  /* 專屬列印請款單模式：完全隱藏其他區塊與工作紀錄卡片，只印請款單 */
+  body.printing-invoice .panel,
+  body.printing-invoice .summary-grid,
+  body.printing-invoice .summary-grid-2 {
+    display:none!important;
+  }
+  body.printing-invoice #invoicePrint {
+    display:block!important;
+  }
+  body.printing-invoice #invoicePrint .summary-grid {
+    display:flex!important;
+  }
   
   .print-header{
     display:block!important;
@@ -531,7 +547,7 @@ th{background:#fafaf8;color:var(--muted);font-size:12px}
   .print-header .print-subtitle{font-size:10pt;font-weight:bold;color:#333;margin-bottom:3px}
   .print-header .print-meta{font-size:9pt;color:#444;display:flex;justify-content:space-between;margin-top:4px}
   
-  .summary-grid{
+  .summary-grid, .summary-grid-2{
     display:flex!important;
     justify-content:space-between!important;
     gap:8px!important;
@@ -626,7 +642,7 @@ th{background:#fafaf8;color:var(--muted);font-size:12px}
   .field.full{grid-column:auto}
   .item-list{grid-template-columns:1fr}
   .chart-box{height:245px}
-  .summary-grid{grid-template-columns:1fr}
+  .summary-grid, .summary-grid-2{grid-template-columns:1fr}
   .profit-summary{grid-template-columns:1fr}
   .profit-card .value{font-size:21px}
   .page-top{align-items:stretch}
@@ -639,7 +655,7 @@ th{background:#fafaf8;color:var(--muted);font-size:12px}
 }
 @media(max-width:360px){
   .metrics{grid-template-columns:1fr}
-  .summary-grid{grid-template-columns:1fr}
+  .summary-grid, .summary-grid-2{grid-template-columns:1fr}
   .item-row{grid-template-columns:20px minmax(0,1fr) 85px}
 }
 </style>
@@ -712,7 +728,6 @@ th{background:#fafaf8;color:var(--muted);font-size:12px}
 
 <script type="module">
 async function bootASCoatingSystem(){
-  // Firebase 僅供 Gmail 正式／測試帳號使用；免登入訪客模式必須能獨立啟動。
   let initializeApp,getAuth,GoogleAuthProvider,signInWithPopup,onAuthStateChanged,signOut;
   let getFirestore,collection,addDoc,getDocs,doc,updateDoc,deleteDoc,serverTimestamp;
   let firebaseReady=false;
@@ -835,7 +850,7 @@ async function bootASCoatingSystem(){
       {key:"amount",label:"支出金額",type:"number",required:true},
       {key:"payee",label:"廠商／請款對象",type:"vendor_dual"},
       {key:"paymentMethod",label:"付款方式",type:"select",
-        options:["現金","匯款","信用卡","other"]},
+        options:["現金","匯款","抵扣","信用卡","other"]},
       {key:"paid",label:"付款狀態",type:"select",options:["未付款","已完成付款"]},
       {key:"paidDate",label:"付款日期",type:"date"},
       {key:"note",label:"備註",type:"textarea",full:true}
@@ -877,6 +892,7 @@ async function bootASCoatingSystem(){
   let role=null;
   let page="dashboard";
   let records=[];
+  let workCacheForExpense=[];
   let search="";
   let vendorFilter="";
   let paymentFilter="全部";
@@ -899,12 +915,26 @@ async function bootASCoatingSystem(){
     "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
   }[c]));
 
+  /* 清理專屬列印模式 class */
+  window.addEventListener("afterprint", () => {
+    document.body.classList.remove("printing-invoice");
+  });
+
   const getExpenseDisplayName = r => {
     if(r.category === "other" || r.category === "other_custom" || r.category === "其他" || !r.category) {
       return r.item ? safe(r.item) : "其他支出";
     }
     return safe(r.item || r.category);
   };
+
+  const expenseEffectiveAmount = r => {
+    const amt = Number(r.amount || 0);
+    if (r.category === "水費") return amt * 0.5;
+    if (r.category === "電費") return amt * 0.4;
+    return amt;
+  };
+
+  const isExpensePaid = r => r.paid === true || r.paid === "已完成付款" || r.paid === "已付";
 
   const isASPerson = s => {
     const str = String(s || "").trim().toUpperCase().replace(/[-\s]/g, "");
@@ -1078,6 +1108,9 @@ async function bootASCoatingSystem(){
         await profitReport();
       }else{
         records=await read(p);
+        if(p==="expenses"){
+          workCacheForExpense=await read("work");
+        }
         renderModule(p);
       }
     }catch(e){
@@ -1102,13 +1135,6 @@ async function bootASCoatingSystem(){
     const l=data.landlord;
     const g=data.goals;
     const m=dashboardMonth;
-
-    const expenseEffectiveAmount = r => {
-      const amt = Number(r.amount || 0);
-      if (r.category === "水費") return amt * 0.5;
-      if (r.category === "電費") return amt * 0.4;
-      return amt;
-    };
 
     const mw=w.filter(r=>isMonth(r,m));
     const me=e.filter(r=>isMonth(r,m));
@@ -1167,7 +1193,7 @@ async function bootASCoatingSystem(){
     }
 
     const revData=months.map(x=>sum(w.filter(r=>isMonth(r,x))));
-    const costData=months.map(x=>sum(e.filter(r=>isMonth(r,x)&&(r.paid===true||r.paid==="已完成付款"||r.paid==="已付")), expenseEffectiveAmount));
+    const costData=months.map(x=>sum(e.filter(r=>isMonth(r,x)&&isExpensePaid(r)), expenseEffectiveAmount));
 
     const itemTotals={};
     mw.forEach(r=>{
@@ -1346,9 +1372,8 @@ async function bootASCoatingSystem(){
       el.onclick=async()=>{
         const name=el.dataset.vendor;
         await loadPage("work");
-        vendorFilter=name;
+        search = name === "未指定廠商/客戶" ? "" : name;
         renderModule("work");
-        if($("vendorSearch"))$("vendorSearch").value=name;
       };
     });
 
@@ -1362,7 +1387,7 @@ async function bootASCoatingSystem(){
             if(key && key.startsWith("AS_COATING_GUEST_"))keys.push(key);
           }
           keys.forEach(key=>localStorage.removeItem(key));
-          records=[];search="";vendorFilter="";paymentFilter="全部";
+          records=[];workCacheForExpense=[];search="";vendorFilter="";paymentFilter="全部";
           await dashboard();
           toast("本機測試資料已全部清除");
         }catch(err){toast("清除失敗："+err.message);}
@@ -1418,15 +1443,10 @@ async function bootASCoatingSystem(){
     const month=dashboardMonth;
 
     const workRows=data.work.filter(r=>isMonth(r,month)).sort((a,b)=>String(a.date||"").localeCompare(String(b.date||"")));
-    const expenseRows=data.expenses.filter(r=>isMonth(r,month)&&(r.paid===true||r.paid==="已完成付款"||r.paid==="已付")).sort((a,b)=>String(a.date||"").localeCompare(String(b.date||"")));
+    const expenseRows=data.expenses.filter(r=>isMonth(r,month)&&isExpensePaid(r)).sort((a,b)=>String(a.date||"").localeCompare(String(b.date||"")));
 
     const revenueTotal=sum(workRows);
-    const expenseTotal=sum(expenseRows, r => {
-      const amt = Number(r.amount || 0);
-      if (r.category === "水費") return amt * 0.5;
-      if (r.category === "電費") return amt * 0.4;
-      return amt;
-    });
+    const expenseTotal=sum(expenseRows, expenseEffectiveAmount);
     const netTotal=revenueTotal-expenseTotal;
 
     const workHTML=workRows.map(r=>{
@@ -1449,14 +1469,11 @@ async function bootASCoatingSystem(){
     }).join("");
 
     const expenseHTML=expenseRows.map(r=>{
-      const amt = Number(r.amount || 0);
-      let effAmt = amt;
+      const effAmt = expenseEffectiveAmount(r);
       let noteExtra = "";
       if (r.category === "水費") {
-        effAmt = amt * 0.5;
         noteExtra = ` (水費分攤50%)`;
       } else if (r.category === "電費") {
-        effAmt = amt * 0.4;
         noteExtra = ` (電費分攤40%)`;
       }
       return `
@@ -1573,7 +1590,10 @@ async function bootASCoatingSystem(){
       profitReport();
     };
     $("backDashboardBottom").onclick=()=>loadPage("dashboard");
-    $("printProfitReport").onclick=()=>window.print();
+    $("printProfitReport").onclick=()=>{
+      document.body.classList.remove("printing-invoice");
+      window.print();
+    };
   }
 
   /* 表單與欄位產生器 */
@@ -1987,7 +2007,7 @@ async function bootASCoatingSystem(){
                   <div class="card-item"><span class="label">車款：</span>${safe(r.car||"—")}</div>
                   <div class="card-item"><span class="label">車色：</span>${safe(r.carColor||"—")}</div>
                   <div class="card-item"><span class="label">廠商/客戶：</span>${safe(r.vendorName||"—")}</div>
-                  <div class="card-item" style="grid-column: span 2;"><span class="label">付款方式：</span>${safe(r.paymentMethod||JSON.stringify(r))}${transferInfo}</div>
+                  <div class="card-item" style="grid-column: span 2;"><span class="label">付款方式：</span>${safe(r.paymentMethod||"現金")}${transferInfo}</div>
                   <div class="card-item" style="grid-column: 1 / -1;"><span class="label">施工項目：</span>${itemText}</div>
                 </div>
                 ${r.note ? `<div class="card-note">備註：${safe(r.note)}</div>` : ""}
@@ -2001,7 +2021,7 @@ async function bootASCoatingSystem(){
           }
 
           if(m === "expenses"){
-            const isPaid = r.paid === true || r.paid === "已完成付款" || r.paid === "已付";
+            const isPaid = isExpensePaid(r);
             const badgeClass = isPaid ? "badge-green" : "badge-red";
             const displayName = getExpenseDisplayName(r);
             const amt = Number(r.amount || 0);
@@ -2138,6 +2158,7 @@ async function bootASCoatingSystem(){
 
   function searchWords(text,query){
     const words=String(query||"").toLowerCase().trim().split(/\s+/).filter(Boolean);
+    if(words.length === 0) return true;
     const haystack=String(text||"").toLowerCase();
     return words.every(word=>haystack.includes(word));
   }
@@ -2148,7 +2169,7 @@ async function bootASCoatingSystem(){
     ).join(" ");
 
     return [
-      r.date,r.month,r.plate,r.owner,r.car,r.vendorName,
+      r.date,r.month,r.plate,r.owner,r.car,r.carColor,r.vendorName,
       r.paymentStatus,r.paymentMethod,r.transferLast5,r.transferDate,r.note,
       r.category,r.item,r.advanceItem,r.payee,r.person,r.status,r.statusDate,
       r.direction,r.type,itemText
@@ -2163,9 +2184,6 @@ async function bootASCoatingSystem(){
     });
 
     if(m==="work"){
-      if(vendorFilter){
-        list=list.filter(r=>(r.vendorName||"")===vendorFilter);
-      }
       if(paymentFilter==="未收及月結"){
         list=list.filter(r=>["未收","月結"].includes(r.paymentStatus));
       }else if(paymentFilter==="已收"){
@@ -2180,11 +2198,18 @@ async function bootASCoatingSystem(){
   }
 
   function applyDOMFilter(){
-    const query = $("searchInput") ? $("searchInput") .value : "";
+    const inputEl = $("searchInput");
+    const query = inputEl ? inputEl.value : "";
+    search = query;
+    const trimmed = String(query || "").trim();
     const cards = document.querySelectorAll(".generic-card");
     cards.forEach(card => {
+      if(!trimmed){
+        card.classList.remove("hidden");
+        return;
+      }
       const text = card.dataset.search || "";
-      if(searchWords(text, query)){
+      if(searchWords(text, trimmed)){
         card.classList.remove("hidden");
       } else {
         card.classList.add("hidden");
@@ -2196,6 +2221,7 @@ async function bootASCoatingSystem(){
     const cfg=MODULES[m];
     const list=moduleList(m);
     const isWork=m==="work";
+    const isExpense=m==="expenses";
 
     let paidCashSum = 0;
     let paidTransferSum = 0;
@@ -2231,14 +2257,79 @@ async function bootASCoatingSystem(){
       </div>
     ` : "";
 
+    /* 支出記帳專屬：支出動向（現金/匯款/抵扣）與 當月現金/匯款結餘小方框 */
+    let expenseSummaryHTML = "";
+    if(isExpense){
+      let expCashAll = 0;
+      let expTransferAll = 0;
+      let expDeductAll = 0;
+      let expCashPaid = 0;
+      let expTransferPaid = 0;
+
+      list.forEach(r => {
+        const effAmt = expenseEffectiveAmount(r);
+        const pm = String(r.paymentMethod || "").trim();
+        const paid = isExpensePaid(r);
+
+        if(pm === "現金"){
+          expCashAll += effAmt;
+          if(paid) expCashPaid += effAmt;
+        } else if(pm === "匯款"){
+          expTransferAll += effAmt;
+          if(paid) expTransferPaid += effAmt;
+        } else if(pm === "抵扣"){
+          expDeductAll += effAmt;
+        }
+      });
+
+      const monthWorkPaid = workCacheForExpense.filter(r => isMonth(r, dashboardMonth) && r.paymentStatus === "已收");
+      const incCashPaid = sum(monthWorkPaid.filter(r => (r.paymentMethod || "現金") === "現金"));
+      const incTransferPaid = sum(monthWorkPaid.filter(r => r.paymentMethod === "匯款"));
+
+      const netCash = incCashPaid - expCashPaid;
+      const netTransfer = incTransferPaid - expTransferPaid;
+
+      expenseSummaryHTML = `
+        <div class="summary-grid" style="margin-bottom: 12px;">
+          <div class="summary-card" style="background:#edf7f2;">
+            <span style="font-size:12px; color:#4a735c; font-weight:bold;">💵 現金支出（當月全額）</span>
+            <b class="green-text" style="font-size:22px;">${money(expCashAll)}</b>
+            <div class="small-muted" style="margin-top:4px;">已確認付款：${money(expCashPaid)}</div>
+          </div>
+          <div class="summary-card" style="background:#eef4fb;">
+            <span style="font-size:12px; color:#4d6d93; font-weight:bold;">💳 匯款支出（當月全額）</span>
+            <b class="blue-text" style="font-size:22px;">${money(expTransferAll)}</b>
+            <div class="small-muted" style="margin-top:4px;">已確認付款：${money(expTransferPaid)}</div>
+          </div>
+          <div class="summary-card" style="background:#f5f0fa;">
+            <span style="font-size:12px; color:#755d91; font-weight:bold;">🔄 抵扣支出（當月全額）</span>
+            <b class="purple-text" style="font-size:22px;">${money(expDeductAll)}</b>
+            <div class="small-muted" style="margin-top:4px;">往來抵扣金額</div>
+          </div>
+        </div>
+
+        <div class="summary-grid-2" style="margin-bottom: 16px;">
+          <div class="summary-card" style="background:#f4f9f6; border:1px solid #d5e6dc;">
+            <span style="font-size:12px; color:#3d634e; font-weight:bold;">💰 現金結餘（已收現金收入 − 已確認現金支出）</span>
+            <b class="${netCash >= 0 ? "green-text" : "red-text"}" style="font-size:22px;">${money(netCash)}</b>
+            <div class="small-muted" style="margin-top:4px;">已收現金 ${money(incCashPaid)} − 已付現金 ${money(expCashPaid)}</div>
+          </div>
+          <div class="summary-card" style="background:#f3f7fc; border:1px solid #d4e1f2;">
+            <span style="font-size:12px; color:#3f5e85; font-weight:bold;">🏦 匯款結餘（已收匯款收入 − 已確認匯款支出）</span>
+            <b class="${netTransfer >= 0 ? "blue-text" : "red-text"}" style="font-size:22px;">${money(netTransfer)}</b>
+            <div class="small-muted" style="margin-top:4px;">已收匯款 ${money(incTransferPaid)} − 已付匯款 ${money(expTransferPaid)}</div>
+          </div>
+        </div>
+      `;
+    }
+
     const workFilters=isWork?`
       <select id="paymentFilter">
         ${["全部","未收及月結","已收","未收","月結"].map(x=>`<option ${paymentFilter===x?"selected":""}>${x}</option>`)}
       </select>
-      <input id="vendorSearch" placeholder="廠商/客戶名稱篩選" value="${safe(vendorFilter)}">
     `:"";
 
-    const expenseBatchBtn = m === "expenses" ? `
+    const expenseBatchBtn = isExpense ? `
       <button type="button" class="purple-btn" id="addFixedExpensesBtn" style="margin-left:auto;">⚡ 一鍵產生【${monthName(dashboardMonth)}】8筆固定月支出</button>
     ` : "";
 
@@ -2262,6 +2353,7 @@ async function bootASCoatingSystem(){
       </div>
 
       ${isWork ? workSummaryHTML : ""}
+      ${isExpense ? expenseSummaryHTML : ""}
       ${m==="landlord"?landlordSummaryHTML():""}
 
       <div class="panel">
@@ -2278,7 +2370,7 @@ async function bootASCoatingSystem(){
 
       <div class="panel">
         <div class="toolbar">
-          <input id="searchInput" placeholder="${isWork?"可輸入車牌、車主、車款、廠商/客戶、施工項目、付款方式等關鍵字":"輸入多個關鍵字交叉搜尋"}" value="${safe(search)}">
+          <input id="searchInput" type="search" placeholder="${isWork?"可輸入車牌、車主、車款、廠商/客戶、施工項目、付款方式等關鍵字（清空顯示全部）":"輸入多個關鍵字交叉搜尋（清空顯示全部）"}" value="${safe(search)}">
           ${workFilters}
         </div>
 
@@ -2297,6 +2389,9 @@ async function bootASCoatingSystem(){
       mmp.onchange = async e => {
         dashboardMonth = e.target.value || dashboardMonth;
         records = await read(m);
+        if(m==="expenses"){
+          workCacheForExpense = await read("work");
+        }
         renderModule(m);
       };
     }
@@ -2346,7 +2441,7 @@ async function bootASCoatingSystem(){
       }
     }
 
-    if(m==="expenses"){
+    if(isExpense){
       const batchBtn = $("addFixedExpensesBtn");
       if(batchBtn){
         batchBtn.onclick = async () => {
@@ -2390,6 +2485,7 @@ async function bootASCoatingSystem(){
             }
           }
           records = await read("expenses");
+          workCacheForExpense = await read("work");
           await allData();
           renderModule("expenses");
           toast(`已成功新增 ${monthName(dashboardMonth)} 的 8 筆固定月支出！`);
@@ -2401,10 +2497,9 @@ async function bootASCoatingSystem(){
     if(searchInputEl){
       searchInputEl.value = search;
       applyDOMFilter();
-      searchInputEl.oninput = e => {
-        search = e.target.value;
-        applyDOMFilter();
-      };
+      searchInputEl.addEventListener("input", applyDOMFilter);
+      searchInputEl.addEventListener("search", applyDOMFilter);
+      searchInputEl.addEventListener("keyup", applyDOMFilter);
     }
 
     if(isWork){
@@ -2413,24 +2508,6 @@ async function bootASCoatingSystem(){
         paymentFilter=e.target.value;
         renderModule(m);
       };
-      
-      const vs=$("vendorSearch");
-      if(vs){
-        vs.value = vendorFilter;
-        vs.oninput = e => {
-          vendorFilter = e.target.value.trim();
-          const q = vendorFilter.toLowerCase();
-          const cards = document.querySelectorAll(".generic-card");
-          cards.forEach(card => {
-            const text = card.dataset.search || "";
-            if(!q || text.toLowerCase().includes(q)){
-              card.classList.remove("hidden");
-            } else {
-              card.classList.add("hidden");
-            }
-          });
-        };
-      }
 
       bindInvoiceTools();
 
@@ -2515,6 +2592,7 @@ async function bootASCoatingSystem(){
     const pi=$("printInvoice");
     if(pi)pi.onclick=()=> {
       makeInvoice();
+      document.body.classList.add("printing-invoice");
       setTimeout(()=>window.print(),150);
     };
     setTimeout(makeInvoice, 50);
@@ -2737,7 +2815,6 @@ async function bootASCoatingSystem(){
       .replace(/^由工作紀錄自動同步｜/, "")
       .replace(/^幫奧迪代墊付款，向奧迪請款｜/, "");
 
-    // 工作紀錄：AS-奧迪委託施工的結算調整，回寫原工作紀錄。
     if(sourceType === "work" || landlordData.category === "AS-奧迪委託施工"){
       const workList = guest() ? guestRead("work") : await read("work");
       const target = workList.find(x => x.id === sourceId);
@@ -2758,7 +2835,6 @@ async function bootASCoatingSystem(){
       return;
     }
 
-    // 代墊管理：只有代墊項目才建立／更新代墊，不把所有「AS 應付」誤判為代墊。
     const isAdvance = sourceType === "advance" || itemText.includes("代墊") || cleanNote.includes("代墊");
     if(isAdvance){
       const advances = guest() ? guestRead("advances") : await read("advances");
@@ -2776,7 +2852,6 @@ async function bootASCoatingSystem(){
       return;
     }
 
-    // 支出記帳：租金、管理費、勞健保、水電等項目回寫支出資料。
     const expenses = guest() ? guestRead("expenses") : await read("expenses");
     const target = sourceId ? expenses.find(x=>x.id===sourceId) : expenses.find(x=>x.landlordLinkId===landlordId || x.linkedRecordId===landlordId);
     const category = landlordData.category || "other";
@@ -2960,7 +3035,10 @@ async function bootASCoatingSystem(){
     `;
 
     const pb = $("printStatementBtn");
-    if(pb)pb.onclick = () => window.print();
+    if(pb)pb.onclick = () => {
+      document.body.classList.remove("printing-invoice");
+      window.print();
+    };
     container.scrollIntoView({behavior:"smooth", block:"start"});
   }
 
@@ -3072,6 +3150,9 @@ async function bootASCoatingSystem(){
 
       closeModal();
       records=await read(m);
+      if(m==="expenses"){
+        workCacheForExpense=await read("work");
+      }
       await allData();
       renderModule(m);
       toast("資料儲存成功！");
@@ -3116,6 +3197,9 @@ async function bootASCoatingSystem(){
       }
 
       records=await read(m);
+      if(m==="expenses"){
+        workCacheForExpense=await read("work");
+      }
       if(m==="expenses" || m==="work" || m==="advances" || m==="landlord"){
         await allData();
       }
