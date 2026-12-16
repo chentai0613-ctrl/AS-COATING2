@@ -535,6 +535,26 @@ th{background:#fafaf8;color:var(--muted);font-size:12px}
   body.printing-invoice #invoicePrint .summary-grid {
     display:flex!important;
   }
+
+  /* 專屬列印 AS-奧迪往來結算對帳單模式：只印對帳明細，不印卡片式資料及其他面板 */
+  body.printing-landlord-statement .panel,
+  body.printing-landlord-statement .records-cards-grid,
+  body.printing-landlord-statement .generic-card,
+  body.printing-landlord-statement .summary-grid,
+  body.printing-landlord-statement .summary-grid-2 {
+    display:none!important;
+  }
+  body.printing-landlord-statement #statementResultContainer,
+  body.printing-landlord-statement #statementResultContainer .panel {
+    display:block!important;
+    border:0!important;
+  }
+  body.printing-landlord-statement #statementResultContainer .print-header {
+    display:block!important;
+  }
+  body.printing-landlord-statement #statementResultContainer .print-footer {
+    display:flex!important;
+  }
   
   .print-header{
     display:block!important;
@@ -790,11 +810,8 @@ async function bootASCoatingSystem(){
     "引擎室清潔","皮革保養","塑料件保養","其他施工"
   ];
 
-  /* 工作紀錄專用廠商預設名單 */
-  const WORK_VENDORS = ["凱爾", "為班", "57", "AS", "松哥", "杜哥", "阿奇", "阿奇同事", "國豐","阿淵"];
-
-  /* 常用車主預設名單 */
-  const WORK_OWNERS = ["阿淵"];
+  /* 工作紀錄專用廠商／客戶預設名單 */
+  const WORK_VENDORS = ["凱爾", "為班", "57", "AS", "松哥", "杜哥", "阿奇", "阿奇同事", "國豐", "阿淵"];
 
   /* 支出與代墊常用廠商預設名單 */
   const DEFAULT_VENDORS = ["AS"];
@@ -811,22 +828,25 @@ async function bootASCoatingSystem(){
     { category: "薪資", item: "薪資", amount: 45000, payee: "", paymentMethod: "匯款" }
   ];
 
-  /* 支出類別選項 */
+  /* 支出類別選項（含銀行提款、現金存入） */
   const EXPENSE_CATEGORIES = [
-    "房屋租金", "停車位費用", "大樓管理費", "勞健保費", 
-    "餐費", "元大貸款", "藥水/耗材", "薪資", 
+    "房屋租金", "停車位費用", "大樓管理費", "勞健保費",
+    "餐費", "元大貸款", "藥水/耗材", "薪資",
+    "銀行提款", "現金存入",
     "材料", "耗材", "水費", "電費", "其他"
   ];
+
+  const isCashFlowTransferCategory = cat => cat === "銀行提款" || cat === "現金存入";
 
   /* 模組欄位 */
   const MODULES={
     work:{
       title:"工作紀錄",
-      desc:"所有施工營收統一記錄於此，可依月份、車牌、車主、廠商及施工項目搜尋。"
+      desc:"所有施工營收統一記錄於此，可依月份、車牌、廠商／客戶及施工項目搜尋。"
     },
     expenses:{
       title:"支出記帳",
-      desc:"記錄本公司營運各項支出，可區分已付款與未付款。"
+      desc:"記錄本公司營運各項支出、銀行提款與現金存入，可區分已付款與未付款。"
     },
     advances:{
       title:"代墊管理",
@@ -918,6 +938,7 @@ async function bootASCoatingSystem(){
   /* 清理專屬列印模式 class */
   window.addEventListener("afterprint", () => {
     document.body.classList.remove("printing-invoice");
+    document.body.classList.remove("printing-landlord-statement");
   });
 
   const getExpenseDisplayName = r => {
@@ -928,6 +949,7 @@ async function bootASCoatingSystem(){
   };
 
   const expenseEffectiveAmount = r => {
+    if (isCashFlowTransferCategory(r.category)) return 0;
     const amt = Number(r.amount || 0);
     if (r.category === "水費") return amt * 0.5;
     if (r.category === "電費") return amt * 0.4;
@@ -1443,7 +1465,7 @@ async function bootASCoatingSystem(){
     const month=dashboardMonth;
 
     const workRows=data.work.filter(r=>isMonth(r,month)).sort((a,b)=>String(a.date||"").localeCompare(String(b.date||"")));
-    const expenseRows=data.expenses.filter(r=>isMonth(r,month)&&isExpensePaid(r)).sort((a,b)=>String(a.date||"").localeCompare(String(b.date||"")));
+    const expenseRows=data.expenses.filter(r=>isMonth(r,month)&&isExpensePaid(r)&&!isCashFlowTransferCategory(r.category)).sort((a,b)=>String(a.date||"").localeCompare(String(b.date||"")));
 
     const revenueTotal=sum(workRows);
     const expenseTotal=sum(expenseRows, expenseEffectiveAmount);
@@ -1459,8 +1481,7 @@ async function bootASCoatingSystem(){
         <tr>
           <td>${safe(r.date||"")}</td>
           <td>${safe(r.plate||"")}</td>
-          <td>${safe(r.owner||"")}</td>
-          <td>${safe(r.vendorName||"—")}</td>
+          <td>${safe(r.vendorName||r.owner||"—")}</td>
           <td>${items}</td>
           <td><b>${money(r.amount)}</b></td>
           <td>${safe(r.paymentStatus||"")}</td>
@@ -1539,12 +1560,12 @@ async function bootASCoatingSystem(){
             <table>
               <thead>
                 <tr>
-                  <th>施工日期</th><th>車牌</th><th>車主</th><th>廠商／客戶</th>
+                  <th>施工日期</th><th>車牌</th><th>廠商／客戶</th>
                   <th>施工項目</th><th>營收金額</th><th>收款狀態</th>
                 </tr>
               </thead>
               <tbody>
-                ${workHTML||`<tr><td colspan="7" class="report-empty">本月份沒有工作營收紀錄。</td></tr>`}
+                ${workHTML||`<tr><td colspan="6" class="report-empty">本月份沒有工作營收紀錄。</td></tr>`}
               </tbody>
             </table>
           </div>
@@ -1592,6 +1613,7 @@ async function bootASCoatingSystem(){
     $("backDashboardBottom").onclick=()=>loadPage("dashboard");
     $("printProfitReport").onclick=()=>{
       document.body.classList.remove("printing-invoice");
+      document.body.classList.remove("printing-landlord-statement");
       window.print();
     };
   }
@@ -1612,13 +1634,9 @@ async function bootASCoatingSystem(){
         `;
       }).join("");
 
-      const val = r.vendorName || "";
+      const val = r.vendorName || r.owner || "";
       const isPreset = WORK_VENDORS.includes(val);
       const selectVal = val === "" ? "" : (isPreset ? val : "CUSTOM_INPUT");
-
-      const ownerVal = r.owner || "";
-      const isOwnerPreset = WORK_OWNERS.includes(ownerVal);
-      const ownerSelectVal = ownerVal === "" ? "" : (isOwnerPreset ? ownerVal : "CUSTOM_INPUT");
 
       const currentPaymentMethod = r.paymentMethod || "現金";
 
@@ -1633,13 +1651,13 @@ async function bootASCoatingSystem(){
             <input name="plate" required value="${safe(r.plate||"")}">
           </div>
           <div class="field">
-            <label>車主</label>
-            <select id="workOwnerSelect" style="margin-bottom:6px">
-              <option value="">（無車主／自由空白）</option>
-              ${WORK_OWNERS.map(o=>`<option value="${safe(o)}" ${ownerSelectVal===o?"selected":""}>${safe(o)}</option>`)}
-              <option value="CUSTOM_INPUT" ${ownerSelectVal==="CUSTOM_INPUT"?"selected":""}>✏️ 其他／手動自由輸入...</option>
+            <label>廠商／客戶名稱</label>
+            <select id="workVendorSelect" style="margin-bottom:6px">
+              <option value="">（無／自由空白）</option>
+              ${WORK_VENDORS.map(v=>`<option value="${safe(v)}" ${selectVal===v?"selected":""}>${safe(v)}</option>`)}
+              <option value="CUSTOM_INPUT" ${selectVal==="CUSTOM_INPUT"?"selected":""}>✏️ 其他／手動自由輸入...</option>
             </select>
-            <input name="owner" id="workOwnerInput" value="${safe(ownerVal)}" placeholder="請輸入車主名稱" class="${ownerSelectVal==="CUSTOM_INPUT"?"":"hidden"}">
+            <input name="vendorName" id="workVendorInput" value="${safe(val)}" placeholder="請輸入廠商或客戶名稱" class="${selectVal==="CUSTOM_INPUT"?"":"hidden"}">
           </div>
           <div class="field">
             <label>車款</label>
@@ -1648,15 +1666,6 @@ async function bootASCoatingSystem(){
           <div class="field">
             <label>車色</label>
             <input name="carColor" value="${safe(r.carColor||"")}" placeholder="例如：白、黑、銀">
-          </div>
-          <div class="field">
-            <label>廠商／客戶名稱</label>
-            <select id="workVendorSelect" style="margin-bottom:6px">
-              <option value="">（無／自由空白）</option>
-              ${WORK_VENDORS.map(v=>`<option value="${safe(v)}" ${selectVal===v?"selected":""}>${safe(v)}</option>`)}
-              <option value="CUSTOM_INPUT" ${selectVal==="CUSTOM_INPUT"?"selected":""}>✏️ 其他／手動自由輸入...</option>
-            </select>
-            <input name="vendorName" id="workVendorInput" value="${safe(val)}" placeholder="請輸入廠商或客戶名稱" class="${selectVal==="CUSTOM_INPUT"?"":"hidden"}">
           </div>
           <div class="field full">
             <label>施工項目（可複選，各項目可輸入金額）</label>
@@ -1821,19 +1830,6 @@ async function bootASCoatingSystem(){
           }
         };
       }
-      const oSelect = $("workOwnerSelect");
-      const oInput = $("workOwnerInput");
-      if(oSelect && oInput){
-        oSelect.onchange = () => {
-          if(oSelect.value === "CUSTOM_INPUT"){
-            oInput.classList.remove("hidden");
-            oInput.focus();
-          } else {
-            oInput.classList.add("hidden");
-            oInput.value = oSelect.value;
-          }
-        };
-      }
       const pmSel = $("workPaymentMethodSelect");
       const tfFields = $("workTransferFields");
       if(pmSel && tfFields){
@@ -1881,9 +1877,19 @@ async function bootASCoatingSystem(){
         const form=$("recordForm");
         const category=form?.elements.category;
         const item=form?.elements.namedItem("item");
+        const paymentMethod=form?.elements.paymentMethod;
+        const paid=form?.elements.paid;
         const applyExpenseItem=()=>{
           if(!category||!item)return;
-          if(category.value && category.value !== "other" && category.value !== "其他"){
+          if(category.value==="銀行提款"){
+            if(!item.value.trim() || EXPENSE_CATEGORIES.includes(item.value)) item.value="銀行提款";
+            if(paymentMethod && !paymentMethod.value) paymentMethod.value="匯款";
+            if(paid && !paid.value) paid.value="已完成付款";
+          } else if(category.value==="現金存入"){
+            if(!item.value.trim() || EXPENSE_CATEGORIES.includes(item.value)) item.value="現金存入";
+            if(paymentMethod && !paymentMethod.value) paymentMethod.value="現金";
+            if(paid && !paid.value) paid.value="已完成付款";
+          } else if(category.value && category.value !== "other" && category.value !== "其他"){
             if(!item.value.trim() || EXPENSE_CATEGORIES.includes(item.value)){
               item.value = category.value;
             }
@@ -1972,13 +1978,9 @@ async function bootASCoatingSystem(){
               const name = x.name==="other_custom"||x.name==="other施工" ? (x.customName||"other施工") : x.name;
               return safe(name);
             }).join("、") || "—";
-            
-            let titleDisplay = "（無車主）";
-            if(r.owner && r.owner.trim()){
-              titleDisplay = safe(r.owner);
-            } else if(r.vendorName && r.vendorName.trim()){
-              titleDisplay = `對象：${safe(r.vendorName)}`;
-            }
+
+            const partyName = (r.vendorName && r.vendorName.trim()) ? r.vendorName.trim() : ((r.owner && r.owner.trim()) ? r.owner.trim() : "");
+            const titleDisplay = partyName ? safe(partyName) : (r.plate ? safe(r.plate) : "（未填對象）");
 
             const nextStatus = isPaid ? "未收" : "已收";
             const nextStatusBtnText = isPaid ? "改為未收" : "改為已收";
@@ -2003,10 +2005,10 @@ async function bootASCoatingSystem(){
                   </div>
                 </div>
                 <div class="card-body-grid">
+                  <div class="card-item"><span class="label">廠商/客戶：</span>${safe(partyName||"—")}</div>
                   <div class="card-item"><span class="label">車牌：</span>${safe(r.plate||"—")}</div>
                   <div class="card-item"><span class="label">車款：</span>${safe(r.car||"—")}</div>
                   <div class="card-item"><span class="label">車色：</span>${safe(r.carColor||"—")}</div>
-                  <div class="card-item"><span class="label">廠商/客戶：</span>${safe(r.vendorName||"—")}</div>
                   <div class="card-item" style="grid-column: span 2;"><span class="label">付款方式：</span>${safe(r.paymentMethod||"現金")}${transferInfo}</div>
                   <div class="card-item" style="grid-column: 1 / -1;"><span class="label">施工項目：</span>${itemText}</div>
                 </div>
@@ -2022,15 +2024,20 @@ async function bootASCoatingSystem(){
 
           if(m === "expenses"){
             const isPaid = isExpensePaid(r);
-            const badgeClass = isPaid ? "badge-green" : "badge-red";
+            const isWithdraw = r.category === "銀行提款";
+            const isDeposit = r.category === "現金存入";
+            const badgeClass = isWithdraw || isDeposit ? "badge-purple" : (isPaid ? "badge-green" : "badge-red");
+            const borderClass = isWithdraw || isDeposit ? "border-purple" : (isPaid ? "" : "border-red");
             const displayName = getExpenseDisplayName(r);
             const amt = Number(r.amount || 0);
             let subAmtText = "";
             if(r.category === "水費") subAmtText = ` (分攤50%: ${money(amt * 0.5)})`;
             if(r.category === "電費") subAmtText = ` (分攤40%: ${money(amt * 0.4)})`;
+            if(isWithdraw) subAmtText = ` (匯款結餘 -${money(amt)}／現金結餘 +${money(amt)})`;
+            if(isDeposit) subAmtText = ` (現金結餘 -${money(amt)}／匯款結餘 +${money(amt)})`;
 
             return `
-              <div class="generic-card ${isPaid?"":"border-red"}" data-id="${safe(r.id)}" data-search="${safe(searchableText(r))}">
+              <div class="generic-card ${borderClass}" data-id="${safe(r.id)}" data-search="${safe(searchableText(r))}">
                 <div class="card-top">
                   <div class="card-title-group">
                     <div class="card-date">${safe(r.date)}</div>
@@ -2257,7 +2264,7 @@ async function bootASCoatingSystem(){
       </div>
     ` : "";
 
-    /* 支出記帳專屬：支出動向（現金/匯款/抵扣）與 當月現金/匯款結餘小方框 */
+    /* 支出記帳專屬：支出動向（現金/匯款/抵扣）與 當月現金/匯款結餘小方框（含銀行提款、現金存入） */
     let expenseSummaryHTML = "";
     if(isExpense){
       let expCashAll = 0;
@@ -2265,11 +2272,23 @@ async function bootASCoatingSystem(){
       let expDeductAll = 0;
       let expCashPaid = 0;
       let expTransferPaid = 0;
+      let withdrawFromBank = 0; // 銀行提款：匯款結餘減少、現金結餘增加
+      let depositToBank = 0;    // 現金存入：現金結餘減少、匯款結餘增加
 
       list.forEach(r => {
+        const amt = Number(r.amount || 0);
         const effAmt = expenseEffectiveAmount(r);
         const pm = String(r.paymentMethod || "").trim();
         const paid = isExpensePaid(r);
+
+        if(r.category === "銀行提款"){
+          if(paid || !r.paid) withdrawFromBank += amt;
+          return;
+        }
+        if(r.category === "現金存入"){
+          if(paid || !r.paid) depositToBank += amt;
+          return;
+        }
 
         if(pm === "現金"){
           expCashAll += effAmt;
@@ -2286,8 +2305,8 @@ async function bootASCoatingSystem(){
       const incCashPaid = sum(monthWorkPaid.filter(r => (r.paymentMethod || "現金") === "現金"));
       const incTransferPaid = sum(monthWorkPaid.filter(r => r.paymentMethod === "匯款"));
 
-      const netCash = incCashPaid - expCashPaid;
-      const netTransfer = incTransferPaid - expTransferPaid;
+      const netCash = incCashPaid - expCashPaid + withdrawFromBank - depositToBank;
+      const netTransfer = incTransferPaid - expTransferPaid - withdrawFromBank + depositToBank;
 
       expenseSummaryHTML = `
         <div class="summary-grid" style="margin-bottom: 12px;">
@@ -2310,14 +2329,14 @@ async function bootASCoatingSystem(){
 
         <div class="summary-grid-2" style="margin-bottom: 16px;">
           <div class="summary-card" style="background:#f4f9f6; border:1px solid #d5e6dc;">
-            <span style="font-size:12px; color:#3d634e; font-weight:bold;">💰 現金結餘（已收現金收入 − 已確認現金支出）</span>
+            <span style="font-size:12px; color:#3d634e; font-weight:bold;">💰 現金結餘（含銀行提款＋／現金存入－）</span>
             <b class="${netCash >= 0 ? "green-text" : "red-text"}" style="font-size:22px;">${money(netCash)}</b>
-            <div class="small-muted" style="margin-top:4px;">已收現金 ${money(incCashPaid)} − 已付現金 ${money(expCashPaid)}</div>
+            <div class="small-muted" style="margin-top:4px;">已收現金 ${money(incCashPaid)} − 已付現金 ${money(expCashPaid)} ＋ 銀行提款 ${money(withdrawFromBank)} − 現金存入 ${money(depositToBank)}</div>
           </div>
           <div class="summary-card" style="background:#f3f7fc; border:1px solid #d4e1f2;">
-            <span style="font-size:12px; color:#3f5e85; font-weight:bold;">🏦 匯款結餘（已收匯款收入 − 已確認匯款支出）</span>
+            <span style="font-size:12px; color:#3f5e85; font-weight:bold;">🏦 匯款結餘（含銀行提款－／現金存入＋）</span>
             <b class="${netTransfer >= 0 ? "blue-text" : "red-text"}" style="font-size:22px;">${money(netTransfer)}</b>
-            <div class="small-muted" style="margin-top:4px;">已收匯款 ${money(incTransferPaid)} − 已付匯款 ${money(expTransferPaid)}</div>
+            <div class="small-muted" style="margin-top:4px;">已收匯款 ${money(incTransferPaid)} − 已付匯款 ${money(expTransferPaid)} − 銀行提款 ${money(withdrawFromBank)} ＋ 現金存入 ${money(depositToBank)}</div>
           </div>
         </div>
       `;
@@ -2370,7 +2389,7 @@ async function bootASCoatingSystem(){
 
       <div class="panel">
         <div class="toolbar">
-          <input id="searchInput" type="search" placeholder="${isWork?"可輸入車牌、車主、車款、廠商/客戶、施工項目、付款方式等關鍵字（清空顯示全部）":"輸入多個關鍵字交叉搜尋（清空顯示全部）"}" value="${safe(search)}">
+          <input id="searchInput" type="search" placeholder="${isWork?"可輸入車牌、車款、廠商/客戶、施工項目、付款方式等關鍵字（清空顯示全部）":"輸入多個關鍵字交叉搜尋（清空顯示全部）"}" value="${safe(search)}">
           ${workFilters}
         </div>
 
@@ -2549,7 +2568,7 @@ async function bootASCoatingSystem(){
   }
 
   function invoiceToolsHTML(){
-    const vendors=[...new Set(records.map(r=>r.vendorName).filter(Boolean))].sort();
+    const vendors=[...new Set(records.map(r=>r.vendorName||r.owner).filter(Boolean))].sort();
     return `
       <div class="panel no-print">
         <h3>廠商／客戶請款單／對帳表</h3>
@@ -2592,6 +2611,7 @@ async function bootASCoatingSystem(){
     const pi=$("printInvoice");
     if(pi)pi.onclick=()=> {
       makeInvoice();
+      document.body.classList.remove("printing-landlord-statement");
       document.body.classList.add("printing-invoice");
       setTimeout(()=>window.print(),150);
     };
@@ -2604,7 +2624,7 @@ async function bootASCoatingSystem(){
     const vendor=$("invoiceVendor")?.value;
     invoiceMonth=month;
 
-    const list=records.filter(r=>isMonth(r,month)&&(!vendor||(r.vendorName||"")===vendor)).sort((a,b)=>String(a.date).localeCompare(String(b.date)));
+    const list=records.filter(r=>isMonth(r,month)&&(!vendor||(r.vendorName||r.owner||"")===vendor)).sort((a,b)=>String(a.date).localeCompare(String(b.date)));
     const paid=list.filter(r=>r.paymentStatus==="已收");
     const unpaid=list.filter(r=>["未收","月結"].includes(r.paymentStatus));
     const total=sum(list);
@@ -2636,10 +2656,10 @@ async function bootASCoatingSystem(){
             <thead>
               <tr>
                 <th style="width:14%;">施工日期</th>
-                <th style="width:12%;">車牌</th>
-                <th style="width:12%;">車主</th>
-                <th style="width:10%;">車款</th>
-                <th style="width:30%;">施工項目與細節</th>
+                <th style="width:13%;">車牌</th>
+                <th style="width:15%;">廠商／客戶</th>
+                <th style="width:12%;">車款</th>
+                <th style="width:24%;">施工項目與細節</th>
                 <th style="width:12%;">金額</th>
                 <th style="width:10%;">狀態</th>
               </tr>
@@ -2649,7 +2669,7 @@ async function bootASCoatingSystem(){
                 <tr>
                   <td>${safe(r.date)}</td>
                   <td><b>${safe(r.plate)}</b></td>
-                  <td>${safe(r.owner||"—")}</td>
+                  <td>${safe(r.vendorName||r.owner||"—")}</td>
                   <td>${safe(r.car||"—")}</td>
                   <td>${(r.items||[]).map(x=>{
                     const n=x.name==="other_custom"||x.name==="other施工"?(x.customName||"other施工"):x.name;
@@ -2901,7 +2921,7 @@ async function bootASCoatingSystem(){
             <thead>
               <tr>
                 ${type === "work" ? `
-                  <th>施工日期</th><th>車牌</th><th>車主</th><th>車款</th><th>車色</th><th>施工項目</th><th>金額</th><th>收款狀態</th>
+                  <th>施工日期</th><th>車牌</th><th>廠商／客戶</th><th>車款</th><th>車色</th><th>施工項目</th><th>金額</th><th>收款狀態</th>
                 ` : type === "advance" ? `
                   <th>代墊日期</th><th>代墊項目</th><th>代墊金額</th><th>代墊對象</th><th>處理狀態</th><th>處理日期</th><th>備註說明</th>
                 ` : `
@@ -2925,7 +2945,7 @@ async function bootASCoatingSystem(){
                   }
 
                   const plate = workRec?.plate || "—";
-                  const owner = workRec?.owner || "—";
+                  const party = workRec?.vendorName || workRec?.owner || "—";
                   const car = workRec?.car || "—";
                   const carColor = workRec?.carColor || "—";
                   const paymentStatus = workRec?.paymentStatus || "—";
@@ -2942,7 +2962,7 @@ async function bootASCoatingSystem(){
                     <tr>
                       <td>${safe(r.date)}</td>
                       <td><b>${safe(plate)}</b></td>
-                      <td>${safe(owner)}</td>
+                      <td>${safe(party)}</td>
                       <td>${safe(car)}</td>
                       <td>${safe(carColor)}</td>
                       <td>${safe(itemStr)}</td>
@@ -3037,7 +3057,8 @@ async function bootASCoatingSystem(){
     const pb = $("printStatementBtn");
     if(pb)pb.onclick = () => {
       document.body.classList.remove("printing-invoice");
-      window.print();
+      document.body.classList.add("printing-landlord-statement");
+      setTimeout(()=>window.print(), 100);
     };
     container.scrollIntoView({behavior:"smooth", block:"start"});
   }
@@ -3058,8 +3079,8 @@ async function bootASCoatingSystem(){
         });
         const field=k=>form.elements.namedItem(k);
         const vSelect=form.querySelector("#workVendorSelect"),vInput=form.querySelector("#workVendorInput");
-        const oSelect=form.querySelector("#workOwnerSelect"),oInput=form.querySelector("#workOwnerInput");
-        data={date:field("date")?.value||"",plate:field("plate")?.value.trim()||"",owner:oSelect?.value==="CUSTOM_INPUT"?(oInput?.value.trim()||""):(oSelect?.value||oInput?.value.trim()||""),car:field("car")?.value.trim()||"",carColor:field("carColor")?.value.trim()||"",vendorName:vSelect?.value==="CUSTOM_INPUT"?(vInput?.value.trim()||""):(vSelect?.value||vInput?.value.trim()||""),items:selected,amount:Number(field("amount")?.value||0),paymentStatus:field("paymentStatus")?.value||"未收",paymentMethod:field("paymentMethod")?.value||"現金",transferLast5:field("paymentMethod")?.value==="匯款"?(field("transferLast5")?.value.trim()||""):"",transferDate:field("paymentMethod")?.value==="匯款"?(field("transferDate")?.value||""):"",note:field("note")?.value.trim()||""};
+        const vendorValue=vSelect?.value==="CUSTOM_INPUT"?(vInput?.value.trim()||""):(vSelect?.value||vInput?.value.trim()||"");
+        data={date:field("date")?.value||"",plate:field("plate")?.value.trim()||"",vendorName:vendorValue,car:field("car")?.value.trim()||"",carColor:field("carColor")?.value.trim()||"",items:selected,amount:Number(field("amount")?.value||0),paymentStatus:field("paymentStatus")?.value||"未收",paymentMethod:field("paymentMethod")?.value||"現金",transferLast5:field("paymentMethod")?.value==="匯款"?(field("transferLast5")?.value.trim()||""):"",transferDate:field("paymentMethod")?.value==="匯款"?(field("transferDate")?.value||""):"",note:field("note")?.value.trim()||""};
         if(!data.date||!data.plate){toast("請填寫施工日期及車牌。");return;}
         if(data.amount<0){toast("施工總金額不可為負數。");return;}
       }else{
@@ -3079,7 +3100,15 @@ async function bootASCoatingSystem(){
           const itemInput=form.querySelector('[name="item"]');
           if(itemInput)data.item=itemInput.value.trim();
           if(!data.item&&data.category)data.item=data.category;
-          if(!data.paid)data.paid="未付款";
+          if(data.category==="銀行提款"){
+            if(!data.paymentMethod)data.paymentMethod="匯款";
+            if(!data.paid)data.paid="已完成付款";
+          } else if(data.category==="現金存入"){
+            if(!data.paymentMethod)data.paymentMethod="現金";
+            if(!data.paid)data.paid="已完成付款";
+          } else {
+            if(!data.paid)data.paid="未付款";
+          }
         }
         if(m==="advances"){
           const itemEl=form.querySelector('[name="item"]');
@@ -3217,3 +3246,4 @@ bootASCoatingSystem().catch(error=>{
 </script>
 </body>
 </html>
+```[cite: 1]
